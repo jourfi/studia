@@ -902,7 +902,7 @@ function EventRow({
         {e.time && (
           <p className="flex items-center justify-end gap-1">
             <Clock className="size-3" />
-            {e.time}
+            {e.end ? `${e.time}–${e.end}` : e.time}
           </p>
         )}
       </div>

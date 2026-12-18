@@ -53,6 +53,8 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
   let alive = false;
   let ticker: ReturnType<typeof setInterval> | null = null;
   let current: object | null = null; // the call in progress
+  // Notes Studia sends as the student (dropped files): never shown as something they said.
+  const hidden = new Set<string>();
 
   const stop = () => {
     alive = false;
@@ -173,7 +175,7 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
           onIncomingEvent: (e: { type?: string; tentative_user_transcription_event?: { user_transcript: string } }) => {
             if (!live() || e?.type !== "tentative_user_transcript") return;
             const text = e.tentative_user_transcription_event?.user_transcript?.trim();
-            if (text) events.transcript({ id: `u${userLine}`, role: "user", text, final: false });
+            if (text && /[\p{L}\p{N}]/u.test(text)) events.transcript({ id: `u${userLine}`, role: "user", text, final: false });
           },
           // The buddy's words, streamed as they're generated.
           onAgentChatResponsePart: (p) => {
@@ -187,6 +189,8 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
           onMessage: (m) => {
             if (!live() || !m.message.trim()) return;
             if (m.role === "user") {
+              // Background noise comes through as "...": only lines with words count.
+              if (hidden.has(m.message.trim()) || !/[\p{L}\p{N}]/u.test(m.message)) return;
               events.transcript({ id: `u${userLine}`, role: "user", text: m.message.trim(), final: true });
               userLine++;
               waiting = true;
@@ -234,6 +238,32 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
     },
 
     disconnect: stop,
+
+    filesDropped(names, read) {
+      const c = conv;
+      if (!c || !names.length) return;
+      // The buddy says right away that the files arrived...
+      const note =
+        `(Note de Studia, pas une phrase de l'élève : l'élève vient de te déposer ${names.length > 1 ? `${names.length} fichiers` : "un fichier"} : ${names.join(", ")}. ` +
+        "Dis-lui tout de suite, en une phrase naturelle et expressive, que tu viens de les recevoir et que tu y jettes un œil, " +
+        "puis propose d'en faire un résumé ou de répondre à ses questions. Ne lis pas cette note.)";
+      hidden.add(note);
+      c.sendUserMessage(note);
+      // ...and gets their contents once Studia has read them.
+      void read.then((files) => {
+        if (conv !== c) return;
+        let room = 14000;
+        const parts = files.map((f) => {
+          if (f.text === undefined) return `[${f.name}] (illisible : ${f.problem ?? "inconnu"})`;
+          const text = f.text.slice(0, Math.max(0, Math.min(6000, room)));
+          room -= text.length;
+          return `[${f.name}]\n${text}${text.length < f.text.length ? "\n(...suite dans read_material / search_material)" : ""}`;
+        });
+        c.sendContextualUpdate(
+          `Contenu des fichiers que l'élève vient de te donner (aussi enregistrés dans ses fichiers de cours) :\n\n${parts.join("\n\n")}`,
+        );
+      });
+    },
 
     setMuted(muted) {
       conv?.setMicMuted(muted);

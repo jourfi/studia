@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { Glass } from "@/components/glass";
-import { Markdown } from "@/components/markdown";
+import { Markdown, MathText } from "@/components/markdown";
 import { newId } from "@/lib/chats";
 import { loadKnowledge, saveKnowledge, upcoming, type Knowledge } from "@/lib/knowledge";
 import type { Buddy } from "@/lib/buddy";
@@ -640,7 +640,9 @@ export function QuizView({ quiz }: { quiz: Quiz }) {
           transition={{ duration: 0.25, ease: EASE }}
           className="space-y-3"
         >
-          <p className="text-lg font-medium">{q.question}</p>
+          <p className="text-lg font-medium">
+            <MathText text={q.question} />
+          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {q.options.map((o, j) => {
               const isAnswer = j === q.answerIndex;
@@ -662,7 +664,9 @@ export function QuizView({ quiz }: { quiz: Quiz }) {
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-white/10 text-xs font-semibold">
                     {String.fromCharCode(65 + j)}
                   </span>
-                  {o}
+                  <span className="min-w-0">
+                    <MathText text={o} />
+                  </span>
                 </button>
               );
             })}
@@ -677,7 +681,7 @@ export function QuizView({ quiz }: { quiz: Quiz }) {
                 <span className="font-medium text-foreground">
                   {answer === q.answerIndex ? "Correct. " : "Not quite. "}
                 </span>
-                {q.explanation}
+                <MathText text={q.explanation} />
               </p>
               <Pill primary onClick={() => setI(i + 1)}>
                 {i + 1 === quiz.questions.length ? "See score" : "Next"} <ChevronRight className="size-3.5" />
@@ -714,11 +718,15 @@ export function FlashcardsView({ deck }: { deck: Flashcards }) {
           aria-label={flipped ? "Show front" : "Show answer"}
         >
           <span className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl bg-white/[0.07] p-8 text-center [backface-visibility:hidden]">
-            <span className="text-xl font-semibold">{card.front}</span>
+            <span className="text-xl font-semibold">
+              <MathText text={card.front} />
+            </span>
             <span className="text-xs text-muted-foreground">Click to flip</span>
           </span>
           <span className="absolute inset-0 flex items-center justify-center rounded-3xl bg-white p-8 text-center text-base text-background [backface-visibility:hidden] [transform:rotateY(180deg)]">
-            {card.back}
+            <span>
+              <MathText text={card.back} />
+            </span>
           </span>
         </motion.button>
       </div>
@@ -770,7 +778,7 @@ export function MindMapView({ map }: { map: MindMap }) {
   return (
     <div className="space-y-4">
       <div className="mx-auto w-fit rounded-2xl bg-white px-5 py-3 text-center font-semibold text-background">
-        {map.title}
+        <MathText text={map.title} />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {map.branches.map((b, i) => {
@@ -786,17 +794,19 @@ export function MindMapView({ map }: { map: MindMap }) {
             >
               <p className="flex items-center gap-2 font-semibold">
                 <span className="size-2.5 rounded-full" style={{ background: color }} />
-                {b.label}
+                <MathText text={b.label} />
               </p>
               <ul className="mt-2.5 space-y-2">
                 {b.children.map((c, j) => (
                   <li key={j}>
-                    <p className="text-sm font-medium">{c.label}</p>
+                    <p className="text-sm font-medium">
+                      <MathText text={c.label} />
+                    </p>
                     {c.children.length > 0 && (
                       <ul className="mt-1 space-y-0.5 border-l border-white/10 pl-3">
                         {c.children.map((d, n) => (
                           <li key={n} className="text-xs text-muted-foreground">
-                            {d.label}
+                            <MathText text={d.label} />
                           </li>
                         ))}
                       </ul>

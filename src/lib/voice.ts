@@ -43,6 +43,8 @@ export interface VoiceAgent {
   setMuted(muted: boolean): void;
   /** Stop the buddy mid-sentence (the student taps the avatar). Optional. */
   interrupt?(): void;
+  /** Files the student dropped during the call: say they arrived, then use them once read. Optional. */
+  filesDropped?(names: string[], read: Promise<{ name: string; text?: string; problem?: string }[]>): void;
   /** Shown in the panel, e.g. "Demo". */
   label?: string;
 }

@@ -75,6 +75,11 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
+/** One line or short text with math and bold/italic, for labels like quiz options and flashcards. */
+export const MathText = memo(function MathText({ text }: { text: string }) {
+  return <>{inline(text, "mt")}</>;
+});
+
 const LIST = /^\s*([-*•]|\d+[.)])\s+/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const cells = (row: string) =>

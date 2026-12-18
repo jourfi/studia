@@ -1,6 +1,6 @@
 import { newId } from "@/lib/chats";
 import { keepOriginal } from "@/lib/file-store";
-import { loadKnowledge, saveKnowledge, type StudyNote, type Subject } from "@/lib/knowledge";
+import { loadKnowledge, saveKnowledge, ymd, type PlanEvent, type StudyNote, type Subject } from "@/lib/knowledge";
 
 /* A demo folder of real handwritten course notes (maths: differential equations),
    added once per browser so Studia has something to work with from the start.
@@ -90,8 +90,36 @@ ln|z| = ½x + c  ⇒  z_H = K·e^(x/2)`,
   },
 ];
 
-/** Adds the demo folder once. Safe to call on every load. */
-export async function seedDemoNotes() {
+/** Adds the demo content once per browser. Safe to call on every load. */
+export async function seedDemo() {
+  seedDemoCourse();
+  await seedDemoNotes();
+}
+
+/** A Gen AI class in the calendar, today from 3 pm to 7 pm (the day the demo is added). */
+function seedDemoCourse() {
+  const flag = "studia.demo.genai.v1";
+  try {
+    if (localStorage.getItem(flag)) return;
+    localStorage.setItem(flag, "1");
+  } catch {
+    return;
+  }
+  const k = loadKnowledge();
+  const event: PlanEvent = {
+    id: newId(),
+    title: "Generative AI course",
+    date: ymd(new Date()),
+    time: "15:00",
+    end: "19:00",
+    kind: "class",
+    subjectId: null,
+  };
+  saveKnowledge({ ...k, events: [...k.events, event] });
+  window.dispatchEvent(new Event("studia:knowledge"));
+}
+
+async function seedDemoNotes() {
   try {
     if (localStorage.getItem(FLAG)) return;
     localStorage.setItem(FLAG, "1");

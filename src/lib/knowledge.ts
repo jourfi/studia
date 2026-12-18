@@ -30,6 +30,8 @@ export type PlanEvent = {
   title: string;
   date: string; // YYYY-MM-DD, local
   time?: string; // HH:MM
+  /** When it ends, HH:MM (optional). */
+  end?: string;
   kind: EventKind;
   subjectId: string | null;
 };
@@ -108,12 +110,18 @@ export const filesFrom = (list: FileList | File[], subjectId: string | null): St
 
 type SetKnowledge = (fn: (k: Knowledge) => Knowledge) => void;
 
-/** Adds files and reads each one in the background, so the buddy can use its contents. */
-export function addStudyFiles(list: FileList | File[], subjectId: string | null, setK: SetKnowledge) {
+/** Adds files and reads each one in the background, so the buddy can use its contents.
+ *  Resolves with each file once it has been read (or found unreadable). */
+export function addStudyFiles(
+  list: FileList | File[],
+  subjectId: string | null,
+  setK: SetKnowledge,
+): Promise<StudyFile[]> {
   const files = Array.from(list);
   const entries = filesFrom(files, subjectId);
   setK((k) => ({ ...k, files: [...entries, ...k.files] }));
-  entries.forEach(async (entry, i) => {
+  return Promise.all(
+    entries.map(async (entry, i): Promise<StudyFile> => {
     void keepOriginal(entry.id, files[i]);
     const r = await transcribe(files[i]);
     const patch: Partial<StudyFile> =
@@ -123,7 +131,15 @@ export function addStudyFiles(list: FileList | File[], subjectId: string | null,
     // Also write it straight to storage, in case the window was closed while reading.
     const stored = loadKnowledge();
     if (stored.files.some((f) => f.id === entry.id)) saveKnowledge(apply(stored));
-  });
+    return { ...entry, ...patch };
+    }),
+  );
+}
+
+/** Changes what's saved and tells open panels to reload. */
+export function updateStored(fn: (k: Knowledge) => Knowledge) {
+  saveKnowledge(fn(loadKnowledge()));
+  window.dispatchEvent(new Event("studia:knowledge"));
 }
 
 /* ---------- what the buddy knows ---------- */
@@ -154,7 +170,7 @@ export function studyContext(k: Knowledge): StudyContext {
       kind: e.kind,
       subject: subjectName(e.subjectId),
       date: fromYmd(e.date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
-      time: e.time,
+      time: e.time && e.end ? `${e.time}–${e.end}` : e.time,
       when: relative(daysUntil(e.date)),
     }));
   return {

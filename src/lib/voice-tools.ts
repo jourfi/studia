@@ -135,7 +135,7 @@ export function studyOverview(k = loadKnowledge()) {
         title: e.title,
         kind: e.kind,
         date: e.date,
-        time: e.time ?? null,
+        time: e.time ? (e.end ? `${e.time}–${e.end}` : e.time) : null,
         when: e.date < today ? "past" : whenLabel(e.date),
         subject: subject(e.subjectId),
       })),

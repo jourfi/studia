@@ -37,7 +37,7 @@ import { Glass } from "@/components/glass";
 import { avatarColorProps, findPersonality, saveBuddy, type Buddy } from "@/lib/buddy";
 import { BuddyModal } from "@/components/chat/buddy-modal";
 import { NotesModal } from "@/components/chat/notes-modal";
-import { loadKnowledge, studyContext } from "@/lib/knowledge";
+import { addStudyFiles, loadKnowledge, studyContext, updateStored, type StudyFile } from "@/lib/knowledge";
 import { Markdown } from "@/components/markdown";
 import { resultToMarkdown, type ChatEvent, type Source } from "@/lib/study-apps";
 import { ChatWidget, WidgetBuilding } from "@/components/chat/chat-widget";
@@ -52,7 +52,7 @@ import type { Panel, VoiceHost } from "@/lib/voice-tools";
 import { focusSnapshot, formatClock, isRunning, remainingOf, runFocusAction, totalOf, useFocusState, useNow } from "@/lib/focus";
 import { dayLabel, loadChats, newId, saveChats, titleFrom, type Chat, type Message } from "@/lib/chats";
 import { cn, shuffle } from "@/lib/utils";
-import { seedDemoNotes } from "@/lib/demo-notes";
+import { seedDemo } from "@/lib/demo-notes";
 
 /* ---------- PromptBar (React Bits, plain JS) with real prop types ---------- */
 
@@ -195,7 +195,7 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
   // Dragging files from the desktop anywhere over the page shows the drop overlay.
   // The demo folder of course notes, added once per browser.
   useEffect(() => {
-    void seedDemoNotes();
+    void seedDemo();
   }, []);
 
   useEffect(() => {
@@ -231,8 +231,36 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
     };
   }, []);
 
-  const attachDropped = (files: FileList) =>
-    setPending((p) => [...p, ...Array.from(files, (f) => f.name).filter((n) => !p.includes(n))]);
+  // Dropped files are read (text, photos and PDFs) and kept as course files, so the buddy
+  // can use what's in them. A message waits for its attachments to be read before it goes.
+  const reading = useRef(new Map<string, Promise<StudyFile | undefined>>());
+  const readFiles = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    const done = addStudyFiles(list, null, updateStored);
+    list.forEach((f, i) => reading.current.set(f.name, done.then((r) => r[i]).catch(() => undefined)));
+    return done;
+  };
+  const attachDropped = (files: FileList) => {
+    const list = Array.from(files);
+    setPending((p) => [...p, ...list.map((f) => f.name).filter((n) => !p.includes(n))]);
+    void readFiles(list);
+  };
+  /** During a call: the files show up in the chat, and the buddy says it got them. */
+  const voiceDropped = (files: FileList) => {
+    const list = Array.from(files);
+    if (!list.length) return;
+    const names = list.map((f) => f.name);
+    const content = names.length > 1 ? `Here are ${names.length} files.` : "Here's a file.";
+    const chatId = ensureChat(titleFrom(names[0]));
+    const msg: Message = { id: newId(), role: "user", content, attachments: names, voice: "done" };
+    setChats((all) => {
+      const chat = all.find((c) => c.id === chatId);
+      if (!chat) return [{ id: chatId, title: titleFrom(names[0]), updatedAt: Date.now(), messages: [msg] }, ...all];
+      return [{ ...chat, updatedAt: Date.now(), messages: [...chat.messages, msg] }, ...all.filter((c) => c.id !== chatId)];
+    });
+    const read = readFiles(list).then((r) => r.map((f) => ({ name: f.name, text: f.text, problem: f.problem })));
+    voiceAgent.filesDropped?.(names, read);
+  };
   const noteDropped = (files: FileList) => {
     if (!files[0]) return;
     setNotesFile(files[0]);
@@ -383,6 +411,14 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
     let answer = "";
     return (async () => {
       try {
+        // Attached files still being read: wait for them (up to two minutes).
+        const waits = attachments.map((n) => reading.current.get(n)).filter(Boolean);
+        if (waits.length) {
+          patchReply((m) => ({ ...m, status: waits.length > 1 ? "Reading your files…" : "Reading your file…" }));
+          await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 120_000))]);
+          if (controller.signal.aborted) return answer;
+          patchReply((m) => ({ ...m, status: null }));
+        }
         const knowledge = studyContext(loadKnowledge());
         const res = await fetch("/api/chat", {
           method: "POST",
@@ -590,8 +626,10 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
         }}
       />
       <DropOverlay
-        show={dragging && !notesOpen && !buddyOpen && !searchOpen && !appsOpen && !focusOpen && !voiceOpen}
+        show={dragging && !notesOpen && !buddyOpen && !searchOpen && !appsOpen && !focusOpen}
         buddyName={buddy.name}
+        voice={voiceOpen}
+        onVoice={voiceDropped}
         onAttach={attachDropped}
         onNote={noteDropped}
       />
@@ -777,16 +815,31 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
 function DropOverlay({
   show,
   buddyName,
+  voice,
+  onVoice,
   onAttach,
   onNote,
 }: {
   show: boolean;
   buddyName: string;
+  /** Voice mode is open: one zone, straight to the buddy. */
+  voice: boolean;
+  onVoice: (files: FileList) => void;
   onAttach: (files: FileList) => void;
   onNote: (files: FileList) => void;
 }) {
-  const [hover, setHover] = useState<"attach" | "note" | null>(null);
-  const zones = [
+  const [hover, setHover] = useState<"attach" | "note" | "voice" | null>(null);
+  const zones = voice
+    ? [
+        {
+          id: "voice" as const,
+          icon: AudioLines,
+          title: `Drop files for ${buddyName || "your buddy"}`,
+          text: `${buddyName || "Your buddy"} reads them, then you can ask about them out loud: a summary, a quiz, anything.`,
+          onDrop: onVoice,
+        },
+      ]
+    : [
     {
       id: "attach" as const,
       icon: Paperclip,
@@ -814,7 +867,7 @@ function DropOverlay({
           onDrop={(e) => {
             e.preventDefault();
             if ((e.target as HTMLElement).closest("[data-zone]")) return; // a zone handled it
-            if (e.dataTransfer.files.length) onAttach(e.dataTransfer.files);
+            if (e.dataTransfer.files.length) (voice ? onVoice : onAttach)(e.dataTransfer.files);
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-md"
         >
@@ -823,7 +876,7 @@ function DropOverlay({
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.96, y: 8 }}
             transition={{ type: "spring", stiffness: 320, damping: 28 }}
-            className="grid w-full max-w-3xl gap-4 sm:grid-cols-2"
+            className={cn("grid w-full gap-4", voice ? "max-w-md" : "max-w-3xl sm:grid-cols-2")}
           >
             {zones.map((z) => (
               <div

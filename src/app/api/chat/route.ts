@@ -159,7 +159,7 @@ export async function POST(request: Request) {
     role: m.role,
     content:
       m.role === "user" && m.attachments?.length
-        ? `${m.content}\n\n(Attached files, names only: ${m.attachments.join(", ")}. Their contents aren't shared in chat; to work from a file, the student can add it to My study notes.)`
+        ? `${m.content}\n\n(Attached files: ${m.attachments.join(", ")}. Studia has read them: their contents are in <material> under these file names. If one is marked unavailable, say you couldn't read it.)`
         : m.content,
   }));
 

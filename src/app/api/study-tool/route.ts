@@ -36,6 +36,9 @@ export async function POST(request: Request) {
     );
   }
   parts.push("Write it in the same language as the topic or note.");
+  parts.push(
+    "Math goes in LaTeX in every text field (questions, options, answers, labels, hints, solutions): $...$ inline, $$...$$ for a display equation. Never write formulas as plain text like x^2 or sqrt(x).",
+  );
 
   const schema =
     r.app === "quiz"
