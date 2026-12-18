@@ -1,9 +1,10 @@
 import { newId } from "@/lib/chats";
+import { keepOriginal } from "@/lib/file-store";
 
 /* What the student gives their buddy to work with: subjects (folders),
    course files, and a course plan (classes, exams, deadlines).
-   Saved in the browser. Files are kept as name/size/type only for now:
-   their contents are not stored or read by the buddy yet. */
+   Saved in the browser. When a file is added, Studia reads it (text files directly,
+   photos and PDFs through /api/transcribe) and keeps the text, so the buddy can use it. */
 
 export type Subject = { id: string; name: string; color: string; createdAt: number };
 
@@ -14,6 +15,12 @@ export type StudyFile = {
   type: string;
   subjectId: string | null;
   addedAt: number;
+  /** The file's contents as text, once read. */
+  text?: string;
+  /** Missing on files added before Studia read them: those are known by name only. */
+  status?: "reading" | "ready" | "unreadable";
+  /** Why the file couldn't be read. */
+  problem?: string;
 };
 
 export type EventKind = "class" | "exam" | "deadline" | "study";
@@ -55,7 +62,11 @@ export function loadKnowledge(): Knowledge {
 }
 
 export function saveKnowledge(k: Knowledge) {
-  localStorage.setItem(KEY, JSON.stringify(k));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(k));
+  } catch {
+    // Storage full: keep what's in memory; the next smaller save will go through.
+  }
 }
 
 /** Folder colors: warm and neutral, no blue. */
@@ -92,7 +103,84 @@ export const filesFrom = (list: FileList | File[], subjectId: string | null): St
     type: f.type,
     subjectId,
     addedAt: Date.now(),
+    status: "reading" as const,
   }));
+
+type SetKnowledge = (fn: (k: Knowledge) => Knowledge) => void;
+
+/** Adds files and reads each one in the background, so the buddy can use its contents. */
+export function addStudyFiles(list: FileList | File[], subjectId: string | null, setK: SetKnowledge) {
+  const files = Array.from(list);
+  const entries = filesFrom(files, subjectId);
+  setK((k) => ({ ...k, files: [...entries, ...k.files] }));
+  entries.forEach(async (entry, i) => {
+    void keepOriginal(entry.id, files[i]);
+    const r = await transcribe(files[i]);
+    const patch: Partial<StudyFile> =
+      r.status === "done" ? { status: "ready", text: r.text } : { status: "unreadable", problem: r.reason };
+    const apply = (k: Knowledge) => ({ ...k, files: k.files.map((f) => (f.id === entry.id ? { ...f, ...patch } : f)) });
+    setK(apply);
+    // Also write it straight to storage, in case the window was closed while reading.
+    const stored = loadKnowledge();
+    if (stored.files.some((f) => f.id === entry.id)) saveKnowledge(apply(stored));
+  });
+}
+
+/* ---------- what the buddy knows ---------- */
+
+export type StudyContext = {
+  today: string;
+  subjects: { name: string; files: number; notes: number }[];
+  events: { title: string; kind: EventKind; subject?: string; date: string; time?: string; when: string }[];
+  files: { name: string; subject?: string; text?: string; problem?: string }[];
+  notes: { title: string; subject?: string; text: string }[];
+};
+
+function relative(n: number) {
+  if (n === 0) return "today";
+  if (n === 1) return "tomorrow";
+  if (n === -1) return "yesterday";
+  return n > 0 ? `in ${n} days` : `${-n} days ago`;
+}
+
+/** Everything the student keeps in Studia, in the shape the chat API sends to Claude. */
+export function studyContext(k: Knowledge): StudyContext {
+  const subjectName = (id: string | null) => k.subjects.find((s) => s.id === id)?.name;
+  const events = k.events
+    .filter((e) => daysUntil(e.date) >= -14) // upcoming, plus the last two weeks
+    .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? "")))
+    .map((e) => ({
+      title: e.title,
+      kind: e.kind,
+      subject: subjectName(e.subjectId),
+      date: fromYmd(e.date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+      time: e.time,
+      when: relative(daysUntil(e.date)),
+    }));
+  return {
+    today: new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+    subjects: k.subjects.map((s) => ({
+      name: s.name,
+      files: k.files.filter((f) => f.subjectId === s.id).length,
+      notes: k.notes.filter((n) => n.subjectId === s.id).length,
+    })),
+    events,
+    files: k.files.map((f) => ({
+      name: f.name,
+      subject: subjectName(f.subjectId),
+      text: f.text,
+      problem:
+        f.status === "reading"
+          ? "still being read"
+          : f.status === "unreadable"
+            ? f.problem
+            : f.text === undefined
+              ? "added before Studia read files: name only"
+              : undefined,
+    })),
+    notes: k.notes.map((n) => ({ title: n.title, subject: subjectName(n.subjectId), text: n.text })),
+  };
+}
 
 /* ---------- dates ---------- */
 

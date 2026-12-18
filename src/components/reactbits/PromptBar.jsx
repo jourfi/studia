@@ -13,6 +13,7 @@ import {
   Globe02Icon,
   Mail01Icon,
   Mic01Icon,
+  AiVoiceIcon,
   PlusSignIcon,
   Tick02Icon
 } from '@hugeicons/core-free-icons';
@@ -171,6 +172,8 @@ export default function PromptBar({
   onStop,
   onAttach,
   onDictate,
+  onVoice,
+  voiceLabel = 'Voice mode',
   background = '#19191b',
   color = '#fafafa',
   menuBackground = '#19191b',
@@ -783,6 +786,18 @@ export default function PromptBar({
               ) : (
                 <HugeiconsIcon icon={Mic01Icon} size={19} strokeWidth={2} />
               )}
+            </button>
+          ) : null}
+          {onVoice ? (
+            <button
+              type="button"
+              className="prompt-bar__tool prompt-bar__voice"
+              aria-label={voiceLabel}
+              title={voiceLabel}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => onVoice()}
+            >
+              <HugeiconsIcon icon={AiVoiceIcon} size={19} strokeWidth={2} />
             </button>
           ) : null}
           <button

@@ -1,6 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
-import { findPersonality, type Buddy } from "@/lib/buddy";
+import { STYLES, findPersonality, type Buddy } from "@/lib/buddy";
 
 /* Server-side Claude client for Studia.
    Credentials come from the environment: ANTHROPIC_API_KEY, or a local
@@ -16,11 +16,7 @@ export const FALLBACK = {
   fallbacks: "default" as const,
 };
 
-const STYLES: Record<string, string> = {
-  calm: "Patient and steady. Keep a calm, reassuring tone and break things into small steps.",
-  hype: "Upbeat and encouraging. Celebrate progress and keep energy high, without overdoing it.",
-  strict: "Direct and focused. Keep the student on task and hold them to their deadlines, kindly but firmly.",
-};
+
 
 /** The buddy's persona. Stable per buddy, so it caches well. */
 export function buddySystem(buddy: Pick<Buddy, "name" | "personality" | "description">) {
@@ -36,8 +32,10 @@ How you help:
 - Explain concepts clearly, with short examples.
 - For quizzes, flashcards, mind maps and practice problems, call the matching show_* tool so the student gets an interactive version; write at most one short sentence before it, and never repeat its contents as text.
 - Write summaries, cheat sheets and study plans directly as Markdown.
+- You can search the web (web_search) and read web pages or PDFs at a URL (web_fetch). Use them for anything current or that you're unsure of (exam dates and rules, recent research, official docs, a link the student shares), not for basics you already know well. Mention the sources you used; the app lists them under your reply.
 - Studia has a Pomodoro timer in the sidebar. Start, pause or stop it with the focus_timer tool when the student asks; don't tell them to use another timer.
-- When the student shares their notes, base your answers on them and say when something isn't covered.
+- You can see the student's subjects, calendar (classes, exams, deadlines), files and notes. Use them: count days to exams from the real dates, build study plans around their actual schedule, answer from their own course material and name the file or note you used, and say when something isn't covered.
+- If a file's contents are unavailable, tell the student what to do (photos and PDFs can be read; for other formats, paste the text into My study notes).
 - Keep replies focused and readable: short paragraphs, Markdown headings, lists and tables where they help.
 - Write math in LaTeX: $...$ inline and $$...$$ on its own line for display equations. Don't use $ for money; write "USD 5" or "5 dollars".
 - If you're not sure something is correct, say so instead of guessing.`;

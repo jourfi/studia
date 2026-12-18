@@ -1,11 +1,14 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, motion, type Variants } from "motion/react";
 import Avatar from "@winkfold/avatars";
 import { Attachment01Icon } from "@hugeicons/core-free-icons";
 import {
   BookOpenText,
+  ChevronRight,
+  Globe,
+  Loader2,
   CalendarDays,
   FileText,
   Layers,
@@ -26,6 +29,7 @@ import {
   Plus,
   Trash2,
   X,
+  AudioLines,
 } from "lucide-react";
 import PromptBarJS from "@/components/reactbits/PromptBar";
 import { StudiaBackground } from "@/components/background";
@@ -33,16 +37,22 @@ import { Glass } from "@/components/glass";
 import { avatarColorProps, findPersonality, saveBuddy, type Buddy } from "@/lib/buddy";
 import { BuddyModal } from "@/components/chat/buddy-modal";
 import { NotesModal } from "@/components/chat/notes-modal";
-import { loadKnowledge } from "@/lib/knowledge";
+import { loadKnowledge, studyContext } from "@/lib/knowledge";
 import { Markdown } from "@/components/markdown";
-import { resultToMarkdown, type ChatEvent } from "@/lib/study-apps";
+import { resultToMarkdown, type ChatEvent, type Source } from "@/lib/study-apps";
 import { ChatWidget, WidgetBuilding } from "@/components/chat/chat-widget";
 import { SearchOverlay } from "@/components/chat/search-overlay";
 import { StudyApps } from "@/components/chat/study-apps";
 import { FocusModal, FocusWatcher, SidebarFocus } from "@/components/chat/focus-timer";
-import { focusSnapshot, runFocusAction } from "@/lib/focus";
+import { VoicePanel } from "@/components/chat/voice-panel";
+import type { VoiceLine } from "@/lib/voice";
+import { elevenLabsVoiceAgent } from "@/lib/voice-eleven";
+import { getOriginal } from "@/lib/file-store";
+import type { Panel, VoiceHost } from "@/lib/voice-tools";
+import { focusSnapshot, formatClock, isRunning, remainingOf, runFocusAction, totalOf, useFocusState, useNow } from "@/lib/focus";
 import { dayLabel, loadChats, newId, saveChats, titleFrom, type Chat, type Message } from "@/lib/chats";
 import { cn, shuffle } from "@/lib/utils";
+import { seedDemoNotes } from "@/lib/demo-notes";
 
 /* ---------- PromptBar (React Bits, plain JS) with real prop types ---------- */
 
@@ -57,6 +67,8 @@ type PromptBarProps = {
   onSend?: (text: string, extra: { attachments: string[] }) => void;
   onStop?: () => void;
   onAttach?: () => Promise<string[]> | string[];
+  onVoice?: () => void;
+  voiceLabel?: string;
   background?: string;
   color?: string;
   menuBackground?: string;
@@ -170,10 +182,22 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
+  const openFocus = useCallback(() => setFocusOpen(true), []);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const closeVoice = useCallback(() => setVoiceOpen(false), []);
+  const [calendarFirst, setCalendarFirst] = useState(false);
+  // The voice agent (ElevenLabs) acts in the page through this host; see lib/voice-tools.ts.
+  const hostRef = useRef<VoiceHost | null>(null);
+  const voiceAgent = useMemo(() => elevenLabsVoiceAgent(() => hostRef.current!), []);
   const [pending, setPending] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
 
   // Dragging files from the desktop anywhere over the page shows the drop overlay.
+  // The demo folder of course notes, added once per browser.
+  useEffect(() => {
+    void seedDemoNotes();
+  }, []);
+
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
@@ -244,6 +268,49 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
   const messages = active?.messages ?? [];
   const started = messages.length > 0;
 
+  // Voice mode writes into the open chat: one conversation, typed or spoken.
+  const activeRef = useRef(activeId);
+  const chatsRef = useRef(chats);
+  useEffect(() => {
+    activeRef.current = activeId;
+    chatsRef.current = chats;
+  });
+  const voiceHistory = useCallback(() => {
+    const chat = chatsRef.current.find((c) => c.id === activeRef.current);
+    return (chat?.messages ?? [])
+      .filter((m) => m.content.trim())
+      .map((m) => ({ role: m.role, content: m.content }));
+  }, []);
+  const onVoiceLine = useCallback((line: VoiceLine) => {
+    const msg: Message = {
+      id: line.id,
+      role: line.role === "user" ? "user" : "assistant",
+      content: line.text,
+      voice: line.final ? "done" : "live",
+    };
+    // The ref is set at once, so the next words of the same line reuse the new chat.
+    let id = activeRef.current;
+    if (!id) {
+      id = newId();
+      activeRef.current = id;
+      setActiveId(id);
+    }
+    const chatId = id;
+    setChats((all) => {
+      const chat = all.find((c) => c.id === chatId);
+      if (!chat) return [{ id: chatId, title: titleFrom(line.text), updatedAt: Date.now(), messages: [msg] }, ...all];
+      const has = chat.messages.some((m) => m.id === msg.id);
+      const next = {
+        ...chat,
+        // A chat opened by voice is named after its first line, once it's complete.
+        title: chat.messages[0]?.id === msg.id ? titleFrom(line.text) : chat.title,
+        updatedAt: Date.now(),
+        messages: has ? chat.messages.map((m) => (m.id === msg.id ? msg : m)) : [...chat.messages, msg],
+      };
+      return [next, ...all.filter((c) => c.id !== chatId)];
+    });
+  }, []);
+
   // Save at most a few times a second: replies stream in many small pieces.
   useEffect(() => {
     const t = setTimeout(() => saveChats(chats), busy ? 600 : 0);
@@ -266,21 +333,27 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
   const patchChat = (id: string, fn: (c: Chat) => Chat) =>
     setChats((all) => all.map((c) => (c.id === id ? fn(c) : c)));
 
-  const send = (text: string, attachments: string[] = []) => {
-    if (busy) return;
+  /**
+   * Sends a message and streams the buddy's reply. Resolves with the reply's text.
+   * `quiet`: the question isn't shown in the chat (the voice agent asked it for the student).
+   */
+  const send = (text: string, attachments: string[] = [], opts: { quiet?: boolean } = {}): Promise<string> => {
+    if (busy) return Promise.resolve("");
     const content = text.trim() || (attachments.length ? "Here are my files." : "");
-    if (!content) return;
+    if (!content) return Promise.resolve("");
 
     const userMsg: Message = { id: newId(), role: "user", content, attachments };
     const reply: Message = { id: newId(), role: "assistant", content: "" };
+    const shown = opts.quiet ? [reply] : [userMsg, reply];
     let id = activeId;
     if (!id || !active) {
       id = newId();
-      const chat: Chat = { id, title: titleFrom(content), updatedAt: Date.now(), messages: [userMsg, reply] };
+      const chat: Chat = { id, title: titleFrom(content), updatedAt: Date.now(), messages: shown };
       setChats((all) => [chat, ...all]);
       setActiveId(id);
+      activeRef.current = id;
     } else {
-      patchChat(id, (c) => ({ ...c, updatedAt: Date.now(), messages: [...c.messages, userMsg, reply] }));
+      patchChat(id, (c) => ({ ...c, updatedAt: Date.now(), messages: [...c.messages, ...shown] }));
       setChats((all) => [all.find((c) => c.id === id)!, ...all.filter((c) => c.id !== id)]);
     }
 
@@ -307,24 +380,22 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
     const controller = new AbortController();
     stream.current = controller;
     setBusy(true);
-    (async () => {
+    let answer = "";
+    return (async () => {
       try {
-        const k = loadKnowledge();
-        const notes = k.notes.map((n) => ({
-          title: n.title,
-          text: n.text,
-          subject: k.subjects.find((s) => s.id === n.subjectId)?.name,
-        }));
+        const knowledge = studyContext(loadKnowledge());
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             buddy: { name: buddy.name, personality: buddy.personality, description: buddy.description },
             messages: history,
-            notes,
+            knowledge,
             focus: focusSnapshot(),
             now: new Date().toLocaleString(undefined, {
               weekday: "long",
+              day: "numeric",
+              month: "long",
               hour: "2-digit",
               minute: "2-digit",
             }),
@@ -334,7 +405,7 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
         if (!res.ok || !res.body) {
           const err = (await res.json().catch(() => null)) as { error?: string } | null;
           setReply(() => `⚠️ ${err?.error ?? "Something went wrong. Try again."}`);
-          return;
+          return "";
         }
         // One JSON event per line: text, "building a widget", or a finished widget.
         const reader = res.body.getReader();
@@ -343,7 +414,12 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
         const handle = (line: string) => {
           if (!line.trim()) return;
           const e = JSON.parse(line) as ChatEvent;
-          if (e.t === "text") setReply((t) => t + e.v);
+          if (e.t === "text") {
+            answer += e.v;
+            setReply((t) => t + e.v);
+          }
+          else if (e.t === "status") patchReply((m) => ({ ...m, status: e.v }));
+          else if (e.t === "sources") patchReply((m) => ({ ...m, sources: e.items }));
           else if (e.t === "building") patchReply((m) => ({ ...m, building: e.app }));
           else if (e.t === "action") {
             runFocusAction(e.action);
@@ -364,14 +440,57 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
           setReply((t) => t || "⚠️ Couldn't reach the server. Is the dev server running?");
         }
       } finally {
-        patchReply((m) => (m.building ? { ...m, building: null } : m));
+        patchReply((m) => (m.building || m.status ? { ...m, building: null, status: null } : m));
         if (stream.current === controller) {
           stream.current = null;
           setBusy(false);
         }
       }
+      return answer;
     })();
   };
+
+  // What the voice agent can do in the page. Refreshed every render, so it always sees the latest state.
+  const ensureChat = (title: string) => {
+    let id = activeRef.current;
+    if (!id) {
+      id = newId();
+      activeRef.current = id;
+      setActiveId(id);
+      const chatId = id;
+      setChats((all) =>
+        all.some((c) => c.id === chatId) ? all : [{ id: chatId, title, updatedAt: Date.now(), messages: [] }, ...all],
+      );
+    }
+    return id;
+  };
+  useEffect(() => {
+    hostRef.current = {
+      buddy,
+      post: (m) => {
+        const chatId = ensureChat(titleFrom(m.content || "Voice session"));
+        const msg: Message = { ...m, id: newId(), role: "assistant" };
+        setChats((all) => {
+          const chat = all.find((c) => c.id === chatId);
+          if (!chat) return [{ id: chatId, title: titleFrom(m.content || "Voice session"), updatedAt: Date.now(), messages: [msg] }, ...all];
+          return [{ ...chat, updatedAt: Date.now(), messages: [...chat.messages, msg] }, ...all.filter((c) => c.id !== chatId)];
+        });
+        return msg.id;
+      },
+      patch: (id, fn) =>
+        setChats((all) => all.map((c) => (c.messages.some((m) => m.id === id) ? { ...c, messages: c.messages.map((m) => (m.id === id ? fn(m) : m)) } : c))),
+      ask: (question) => send(question, [], { quiet: true }),
+      open: (panel: Panel) => {
+        if (panel === "notes") setNotesOpen(true);
+        else if (panel === "calendar") {
+          setCalendarFirst(true);
+          setBuddyOpen(true);
+        } else if (panel === "study_apps") setAppsOpen(true);
+        else if (panel === "timer") setFocusOpen(true);
+        else setSearchOpen(true);
+      },
+    };
+  });
 
   const newChat = () => {
     stopStream();
@@ -394,8 +513,8 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
     setDrawer(false);
     setBuddyOpen(true);
   };
-  const renameBuddy = (name: string) => {
-    saveBuddy({ ...buddy, name });
+  const updateBuddy = (patch: Partial<Buddy>) => {
+    saveBuddy({ ...buddy, ...patch });
     window.dispatchEvent(new Event("studia:buddy"));
   };
 
@@ -430,10 +549,14 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
       <StudiaBackground color={buddy.background} hidden={started} />
       <BuddyModal
         open={buddyOpen}
-        onOpenChange={setBuddyOpen}
+        onOpenChange={(o) => {
+          setBuddyOpen(o);
+          if (!o) setCalendarFirst(false);
+        }}
         buddy={buddy}
         chatCount={chats.length}
-        onRename={renameBuddy}
+        onUpdate={updateBuddy}
+        startOnCalendar={calendarFirst}
       />
       <NotesModal
         // A new key per dropped file so the modal opens fresh on it.
@@ -467,7 +590,7 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
         }}
       />
       <DropOverlay
-        show={dragging && !notesOpen && !buddyOpen && !searchOpen && !appsOpen && !focusOpen}
+        show={dragging && !notesOpen && !buddyOpen && !searchOpen && !appsOpen && !focusOpen && !voiceOpen}
         buddyName={buddy.name}
         onAttach={attachDropped}
         onNote={noteDropped}
@@ -542,7 +665,7 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
                 transition={{ duration: 0.4 }}
                 className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]"
               >
-                <Conversation buddy={buddy} messages={messages} busy={busy} />
+                <Conversation buddy={buddy} messages={messages} busy={busy} onOpenFocus={openFocus} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -615,6 +738,8 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
                 }}
                 onStop={stopStream}
                 onAttach={pickFiles}
+                onVoice={() => setVoiceOpen(true)}
+                voiceLabel={`Talk to ${buddy.name}`}
                 background="rgba(14, 14, 16, 0.72)"
                 menuBackground="#141416"
                 sparkColor={buddy.background}
@@ -634,6 +759,15 @@ export function ChatApp({ buddy }: { buddy: Buddy }) {
           </motion.div>
         </LayoutGroup>
       </main>
+
+      <VoicePanel
+        open={voiceOpen}
+        onClose={closeVoice}
+        buddy={buddy}
+        agent={voiceAgent}
+        history={voiceHistory}
+        onLine={onVoiceLine}
+      />
     </div>
   );
 }
@@ -802,10 +936,15 @@ const MessageRow = memo(function MessageRow({
   m,
   buddy,
   streaming,
+  liveNotes,
+  onOpenFocus,
 }: {
   m: Message;
   buddy: Buddy;
   streaming: boolean;
+  /** This message holds the latest timer action: its chip shows the live countdown. */
+  liveNotes: boolean;
+  onOpenFocus: () => void;
 }) {
   return m.role === "user" ? (
     <motion.div
@@ -827,8 +966,10 @@ const MessageRow = memo(function MessageRow({
           ))}
         </div>
       )}
+      {m.voice && <VoiceTag />}
       <div className="whitespace-pre-wrap text-right text-[15px] leading-relaxed text-foreground">
         {m.content}
+        {m.voice === "live" && <span className="studia-caret" />}
       </div>
     </motion.div>
   ) : (
@@ -849,17 +990,23 @@ const MessageRow = memo(function MessageRow({
         />
       </div>
       <div className="min-w-0 flex-1 space-y-4">
-        <p className="-mb-1 text-xs font-medium text-muted-foreground">{buddy.name}</p>
+        <p className="-mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          {buddy.name}
+          {m.voice && <VoiceTag />}
+        </p>
         {m.content ? (
           <div className="max-w-[92%]">
             <Markdown text={m.content} />
-            {streaming && !m.building && !m.widgets?.length && !m.notes?.length && (
+            {(m.voice === "live" || (streaming && !m.voice)) && !m.building && !m.widgets?.length && !m.notes?.length && (
               <span className="studia-caret" />
             )}
           </div>
         ) : (
-          !m.building && !m.widgets?.length && !m.notes?.length && <Thinking />
+          !m.building && !m.status && !m.widgets?.length && !m.notes?.length && <Thinking />
         )}
+        <AnimatePresence>{m.status && <WebStatus key="status" text={m.status} />}</AnimatePresence>
+        {m.sources && m.sources.length > 0 && <Sources items={m.sources} />}
+        {m.originals && m.originals.length > 0 && <Originals items={m.originals} />}
         {m.widgets?.map((w, i) => (
           <ChatWidget key={i} result={w} />
         ))}
@@ -867,26 +1014,122 @@ const MessageRow = memo(function MessageRow({
           {m.building && <WidgetBuilding key="building" app={m.building} buddy={buddy} />}
         </AnimatePresence>
         {m.notes?.map((n, i) => (
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, y: 6, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.35, ease: EASE }}
-            className="glass-card flex w-fit items-center gap-2 rounded-full px-3.5 py-2 text-xs"
-          >
-            <Timer className="size-3.5" /> {n}
-          </motion.div>
+          <ActionChip key={i} text={n} live={liveNotes && i === m.notes!.length - 1} onOpen={onOpenFocus} />
         ))}
       </div>
     </motion.div>
   );
 });
 
+/** The buddy is searching the web or reading a page. */
+function WebStatus({ text }: { text: string }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.3, ease: EASE }}
+      className="glass-card flex w-fit max-w-full items-center gap-2 rounded-full px-3.5 py-2 text-xs"
+    >
+      {/^(Searching|Reading)\b/.test(text) ? (
+        <Globe className="size-3.5 shrink-0 animate-[spin_3s_linear_infinite]" />
+      ) : (
+        <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      )}
+      <motion.span
+        key={text}
+        initial={{ opacity: 0, filter: "blur(4px)" }}
+        animate={{ opacity: 1, filter: "blur(0px)" }}
+        className="studia-shimmer min-w-0 truncate"
+      >
+        {text}
+      </motion.span>
+    </motion.div>
+  );
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+};
+
+/** The pages an answer is based on, as links. */
+function Sources({ items }: { items: Source[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((s, i) => (
+        <motion.a
+          key={s.url}
+          href={s.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={s.title}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: EASE, delay: i * 0.04 }}
+          className="glass-card flex max-w-60 items-center gap-1.5 rounded-full py-1 pr-3 pl-1.5 text-xs text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-white/10 text-[9px] font-semibold text-foreground uppercase">
+            {hostOf(s.url)[0]}
+          </span>
+          <span className="truncate">{s.title || hostOf(s.url)}</span>
+        </motion.a>
+      ))}
+    </div>
+  );
+}
+
+/** A timer action the buddy took. Opens the timer; the latest one shows the time left. */
+function ActionChip({ text, live, onOpen }: { text: string; live: boolean; onOpen: () => void }) {
+  const s = useFocusState();
+  const running = isRunning(s);
+  const now = useNow(live && running);
+  const started = running || s.remaining < totalOf(s);
+  return (
+    <motion.button
+      type="button"
+      onClick={onOpen}
+      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      whileHover={{ y: -1 }}
+      whileTap={{ scale: 0.97 }}
+      transition={{ duration: 0.35, ease: EASE }}
+      title="Open the timer"
+      className="glass-card group flex w-fit max-w-full cursor-pointer items-center gap-2 rounded-full px-3.5 py-2 text-left text-xs transition-colors hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+    >
+      <Timer className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{text}</span>
+      {live && started && (
+        <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 font-medium tabular-nums">
+          <span className={cn("size-1.5 rounded-full", running ? "animate-pulse bg-emerald-400" : "bg-muted-foreground")} />
+          {formatClock(remainingOf(s, now))}
+          {!running && <span className="font-normal text-muted-foreground">paused</span>}
+        </span>
+      )}
+      <ChevronRight className="size-3.5 shrink-0 opacity-40 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
+    </motion.button>
+  );
+}
+
 /* ---------- Conversation ---------- */
 
-function Conversation({ buddy, messages, busy }: { buddy: Buddy; messages: Message[]; busy: boolean }) {
+function Conversation({
+  buddy,
+  messages,
+  busy,
+  onOpenFocus,
+}: {
+  buddy: Buddy;
+  messages: Message[];
+  busy: boolean;
+  onOpenFocus: () => void;
+}) {
   const end = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
+  const lastAction = messages.findLast((m) => m.notes?.length)?.id;
 
   // Smooth scroll for a new message; instant while a reply streams, so it doesn't fight itself.
   useEffect(() => {
@@ -899,7 +1142,14 @@ function Conversation({ buddy, messages, busy }: { buddy: Buddy; messages: Messa
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-8">
       {messages.map((m) => (
-        <MessageRow key={m.id} m={m} buddy={buddy} streaming={busy && m.id === last?.id} />
+        <MessageRow
+          key={m.id}
+          m={m}
+          buddy={buddy}
+          streaming={busy && m.id === last?.id}
+          liveNotes={m.id === lastAction}
+          onOpenFocus={onOpenFocus}
+        />
       ))}
       <div ref={end} />
     </div>
@@ -1194,5 +1444,65 @@ function SideButton({
     >
       {children}
     </motion.button>
+  );
+}
+
+/** Marks a message that was said out loud in voice mode. */
+function VoiceTag() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+      <AudioLines className="size-3" /> Voice
+    </span>
+  );
+}
+
+/** Photos and PDFs of the student's notes, loaded from the browser's file store. */
+function Originals({ items }: { items: NonNullable<Message["originals"]> }) {
+  return (
+    <div className="flex flex-wrap gap-3">
+      {items.map((o) => (
+        <Original key={o.id} item={o} />
+      ))}
+    </div>
+  );
+}
+
+function Original({ item }: { item: NonNullable<Message["originals"]>[number] }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let made: string | null = null;
+    let live = true;
+    void getOriginal(item.id).then((blob) => {
+      if (!live) return;
+      if (!blob) return setMissing(true);
+      made = URL.createObjectURL(blob);
+      setUrl(made);
+    });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [item.id]);
+
+  if (missing)
+    return <p className="text-xs text-muted-foreground">The original of “{item.name}” isn&rsquo;t on this device anymore.</p>;
+  if (!url) return <div className="glass-card h-40 w-56 animate-pulse rounded-2xl" />;
+  if (item.type.startsWith("image/"))
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-2xl ring-1 ring-white/10">
+        {/* eslint-disable-next-line @next/next/no-img-element -- a local blob URL, not optimizable */}
+        <img src={url} alt={item.name} className="max-h-[420px] w-auto max-w-full object-contain" />
+      </a>
+    );
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="glass-card inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-white/10"
+    >
+      <FileText className="size-4" /> Open {item.name} (PDF)
+    </a>
   );
 }

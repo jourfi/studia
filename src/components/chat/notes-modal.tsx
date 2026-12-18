@@ -1,5 +1,6 @@
 "use client";
 
+import { getOriginal, keepOriginal } from "@/lib/file-store";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -40,6 +41,7 @@ import { newId } from "@/lib/chats";
 import { ResultView } from "@/components/chat/study-apps";
 import type { AppResult } from "@/lib/study-apps";
 import { cn } from "@/lib/utils";
+import { ProjectFolder } from "@/components/motion/project-folder";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const swap = {
@@ -96,6 +98,12 @@ function NotesPanel({
 }) {
   const [k, setK] = useState<Knowledge>(() => loadKnowledge());
   useEffect(() => saveKnowledge(k), [k]);
+  // The voice agent can save notes while this is open.
+  useEffect(() => {
+    const reload = () => setK(loadKnowledge());
+    window.addEventListener("studia:knowledge", reload);
+    return () => window.removeEventListener("studia:knowledge", reload);
+  }, []);
   const [view, setView] = useState<View>(
     initialFile ? { name: "upload" } : initialNoteId ? { name: "note", id: initialNoteId } : { name: "list" },
   );
@@ -191,6 +199,17 @@ function NotesList({
   const count = (f: Filter) =>
     k.notes.filter((n) => (f === "unsorted" ? !n.subjectId : n.subjectId === f)).length;
 
+  // Folders: one per subject, plus Unsorted when it has notes. Shown on "All" when not searching.
+  const showFolders = filter === "all" && !q && (k.subjects.length > 0 || k.notes.length > 0);
+  const folders = useMemo(() => {
+    const of = (id: string | null) =>
+      k.notes.filter((n) => n.subjectId === id).sort((a, b) => b.updatedAt - a.updatedAt);
+    const list = k.subjects.map((s) => ({ id: s.id, name: s.name, color: s.color, notes: of(s.id) }));
+    const unsorted = of(null);
+    if (unsorted.length) list.push({ id: "unsorted", name: "Unsorted", color: "#52525B", notes: unsorted });
+    return list;
+  }, [k.notes, k.subjects]);
+
   return (
     <>
       {/* Search bar */}
@@ -265,7 +284,45 @@ function NotesList({
 
       {/* Results */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 [scrollbar-width:thin]">
-        {notes.length === 0 ? (
+        {showFolders && folders.length > 0 && (
+          <section className="pb-2">
+            <SectionLabel>Subjects</SectionLabel>
+            <div className="grid grid-cols-2 gap-x-1 gap-y-2 min-[520px]:grid-cols-3 md:grid-cols-4">
+              {folders.map((f, i) => (
+                <motion.div
+                  key={f.id}
+                  initial={{ opacity: 0, y: 12, filter: "blur(6px)" }}
+                  animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: i * 0.04 }}
+                >
+                  <ProjectFolder
+                    title={f.name}
+                    description={
+                      f.notes.length
+                        ? `Updated ${new Date(f.notes[0].updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+                        : "Empty"
+                    }
+                    count={f.notes.length}
+                    color={f.color}
+                    previews={f.notes.slice(0, 4).map((n) => ({ id: n.id, content: <PagePreview note={n} color={f.color} /> }))}
+                    onClick={() => setFilter(f.id)}
+                  />
+                </motion.div>
+              ))}
+            </div>
+            {notes.length > 0 && <SectionLabel>All notes</SectionLabel>}
+          </section>
+        )}
+        {filter !== "all" && !q && (
+          <button
+            type="button"
+            onClick={() => setFilter("all")}
+            className="mb-1 ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" /> All subjects
+          </button>
+        )}
+        {notes.length === 0 && showFolders ? null : notes.length === 0 ? (
           <Empty
             searching={!!q}
             onUpload={onUpload}
@@ -355,6 +412,56 @@ function NotesList({
   );
 }
 
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <p className="px-3 pt-2 pb-1 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">{children}</p>;
+}
+
+/** A note drawn as a small page inside its subject folder. */
+function PagePreview({ note, color }: { note: StudyNote; color: string }) {
+  // Notes made from a photo show the photo itself on the page.
+  const photo = useOriginalImage(note.id);
+  if (photo)
+    return (
+      <span className="relative block h-full w-full overflow-hidden bg-[#f4f1ea]">
+        {/* eslint-disable-next-line @next/next/no-img-element -- a local blob URL */}
+        <img src={photo} alt="" className="h-full w-full object-cover object-top" draggable={false} />
+        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-2 pt-4 pb-1.5">
+          <span className="block truncate text-[8px] leading-tight font-semibold text-white">{note.title}</span>
+        </span>
+      </span>
+    );
+  return (
+    <span className="relative block h-full w-full bg-[#f4f1ea] p-2.5 text-left">
+      <span className="block h-1.5 w-7 rounded-full" style={{ background: color }} />
+      <span className="mt-1.5 block truncate text-[9px] leading-tight font-semibold text-black/75">{note.title}</span>
+      <span className="mt-1 line-clamp-3 block text-[7px] leading-[1.4] text-black/45">
+        {note.result ? resultSummary(note.result) : note.text.slice(0, 180)}
+      </span>
+      <span className="absolute inset-x-2.5 bottom-3 h-px bg-black/10" />
+      <span className="absolute inset-x-2.5 bottom-5 h-px bg-black/10" />
+    </span>
+  );
+}
+
+/** An object URL for the photo a note was made from, or null. */
+function useOriginalImage(id: string) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let made: string | null = null;
+    let live = true;
+    void getOriginal(id).then((blob) => {
+      if (!live || !blob || !blob.type.startsWith("image/")) return;
+      made = URL.createObjectURL(blob);
+      setUrl(made);
+    });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id]);
+  return url;
+}
+
 function Empty({ text, searching, onUpload }: { text: string; searching: boolean; onUpload: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-12 text-center">
@@ -430,8 +537,22 @@ function NoteView({
   onBack: () => void;
 }) {
   const note = k.notes.find((n) => n.id === id);
-  const [view, setView] = useState<"interactive" | "text">("interactive");
+  const [view, setView] = useState<"interactive" | "text" | "photo">("interactive");
+  // The photo the note was made from, if Studia kept it.
+  const photo = useOriginalImage(id);
   if (!note) return null;
+  const views = note.result
+    ? ([
+        ["interactive", "Interactive"],
+        ["text", "Text"],
+      ] as const)
+    : photo
+      ? ([
+          ["text", "Text"],
+          ["photo", "Photo"],
+        ] as const)
+      : null;
+  const shown = views?.some(([v]) => v === view) ? view : (views?.[0][0] ?? "text");
   const patch = (p: Partial<StudyNote>) =>
     setK((x) => ({
       ...x,
@@ -466,25 +587,20 @@ function NoteView({
           <Trash2 className="size-4" />
         </IconBtn>
       </div>
-      {note.result && (
+      {views && (
         <div className="flex justify-center pt-3">
           <div className="inline-flex rounded-full bg-white/[0.06] p-1">
-            {(
-              [
-                ["interactive", "Interactive"],
-                ["text", "Text"],
-              ] as const
-            ).map(([v, label]) => (
+            {views.map(([v, label]) => (
               <button
                 key={v}
                 type="button"
                 onClick={() => setView(v)}
                 className={cn(
                   "relative rounded-full px-4 py-1 text-xs font-medium transition-colors",
-                  view === v ? "text-background" : "text-muted-foreground hover:text-foreground",
+                  shown === v ? "text-background" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {view === v && (
+                {shown === v && (
                   <motion.span
                     layoutId="note-view"
                     className="absolute inset-0 rounded-full bg-white"
@@ -497,9 +613,14 @@ function NoteView({
           </div>
         </div>
       )}
-      {note.result && view === "interactive" ? (
+      {note.result && shown === "interactive" ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-width:thin]">
           <ResultView result={note.result} />
+        </div>
+      ) : photo && shown === "photo" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-width:thin]">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a local blob URL */}
+          <img src={photo} alt={`Photo of ${note.title}`} className="mx-auto w-full max-w-xl rounded-xl" />
         </div>
       ) : (
         <textarea
@@ -583,9 +704,12 @@ function UploadFlow({
     convert(f);
   };
 
-  const save = () =>
+  const save = () => {
+    const id = newId();
+    // Keep the photo or PDF itself, so the buddy can show it again later.
+    if (file) void keepOriginal(id, file);
     onSave({
-      id: newId(),
+      id,
       title: title.trim() || "Untitled note",
       text: text.slice(0, MAX_NOTE),
       subjectId,
@@ -593,6 +717,7 @@ function UploadFlow({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
+  };
 
   return (
     <>

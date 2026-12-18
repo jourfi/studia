@@ -1,0 +1,16 @@
+{
+  "agentId": "agent_3001ma45gmrcf87b42ee0890nr13",
+  "tools": {
+    "get_study_overview": "tool_1101ma45gjzhebkap3bg3n6g8hvk",
+    "search_material": "tool_1201ma45gk50enk8tyseraaszpjk",
+    "read_material": "tool_5801ma45gk99f7nasqp702h6ercg",
+    "show_in_chat": "tool_7001ma45gkekejptwcznv5vjg844",
+    "show_material": "tool_8201ma45gkjvenfa7ayg6cg0fdvq",
+    "create_study_material": "tool_1201ma45gkrdewdaakz6s2zeh0rm",
+    "ask_studia": "tool_5901ma45gkz6fa9ttcxygjgxe1ms",
+    "focus_timer": "tool_9601ma45gm3jfsq8jv18pafwtecf",
+    "add_calendar_event": "tool_9801ma45gm7ze8arp843c4bnzqx7",
+    "save_note": "tool_3401ma45gmeqeeaa0ecy40gf8ntx",
+    "open_panel": "tool_4101ma45gmm7e1a9dt075zbkzpe2"
+  }
+}

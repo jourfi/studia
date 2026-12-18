@@ -149,4 +149,10 @@ export type ChatEvent =
   | { t: "text"; v: string }
   | { t: "building"; app: WidgetResult["app"] }
   | { t: "widget"; result: WidgetResult }
-  | { t: "action"; action: import("@/lib/focus-tool").FocusAction; note: string };
+  | { t: "action"; action: import("@/lib/focus-tool").FocusAction; note: string }
+  /** The buddy is using a web tool ("Searching the web for …"); null when it's done. */
+  | { t: "status"; v: string | null }
+  /** Web pages the answer is based on. */
+  | { t: "sources"; items: Source[] };
+
+export type Source = { url: string; title: string };

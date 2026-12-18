@@ -9,8 +9,16 @@ export type Message = {
   widgets?: WidgetResult[];
   /** Set while the buddy is building a widget. */
   building?: WidgetResult["app"] | null;
+  /** Said out loud in voice mode. "live" while the line is still being spoken. */
+  voice?: "live" | "done";
+  /** Photos or PDFs of the student's notes and files, kept in the browser (see lib/file-store). */
+  originals?: { id: string; name: string; type: string }[];
   /** Things the buddy did in the app (e.g. "Started a 25-minute focus session"). */
   notes?: string[];
+  /** Set while the buddy searches the web or reads a page. */
+  status?: string | null;
+  /** Web pages the answer is based on. */
+  sources?: import("@/lib/study-apps").Source[];
 };
 
 export type Chat = {

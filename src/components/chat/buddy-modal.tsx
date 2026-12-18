@@ -25,6 +25,7 @@ import {
   Trash2,
   Upload,
   X,
+  Loader2,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Glass } from "@/components/glass";
@@ -32,8 +33,8 @@ import { avatarColorProps, findPersonality, type Buddy } from "@/lib/buddy";
 import {
   EVENT_KINDS,
   SUBJECT_COLORS,
+  addStudyFiles,
   daysUntil,
-  filesFrom,
   formatSize,
   fromYmd,
   loadKnowledge,
@@ -50,6 +51,7 @@ import {
   type Subject,
 } from "@/lib/knowledge";
 import { newId } from "@/lib/chats";
+import { AvatarStep } from "@/components/onboarding/buddy-wizard";
 import { cn } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -70,13 +72,16 @@ export function BuddyModal({
   onOpenChange,
   buddy,
   chatCount,
-  onRename,
+  onUpdate,
+  startOnCalendar = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   buddy: Buddy;
   chatCount: number;
-  onRename: (name: string) => void;
+  onUpdate: (patch: Partial<Buddy>) => void;
+  /** Open straight on the calendar (the voice agent asked for it). */
+  startOnCalendar?: boolean;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -89,8 +94,9 @@ export function BuddyModal({
             <BuddyPanel
               buddy={buddy}
               chatCount={chatCount}
-              onRename={onRename}
+              onUpdate={onUpdate}
               onClose={() => onOpenChange(false)}
+              startOnCalendar={startOnCalendar}
             />
           )}
         </Glass>
@@ -102,18 +108,27 @@ export function BuddyModal({
 function BuddyPanel({
   buddy,
   chatCount,
-  onRename,
+  onUpdate,
   onClose,
+  startOnCalendar,
 }: {
   buddy: Buddy;
   chatCount: number;
-  onRename: (name: string) => void;
+  onUpdate: (patch: Partial<Buddy>) => void;
   onClose: () => void;
+  startOnCalendar?: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("buddy");
-  const [section, setSection] = useState<Section>({ view: "home" });
+  const [tab, setTab] = useState<Tab>(startOnCalendar ? "knowledge" : "buddy");
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [section, setSection] = useState<Section>(startOnCalendar ? { view: "planning" } : { view: "home" });
   const [k, setK] = useState<Knowledge>(() => loadKnowledge());
   useEffect(() => saveKnowledge(k), [k]);
+  // The voice agent can add events and notes while this is open.
+  useEffect(() => {
+    const reload = () => setK(loadKnowledge());
+    window.addEventListener("studia:knowledge", reload);
+    return () => window.removeEventListener("studia:knowledge", reload);
+  }, []);
 
   const personality = findPersonality(buddy.personality);
   const goKnowledge = (s: Section) => {
@@ -122,18 +137,31 @@ function BuddyPanel({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-black/75 text-left">
+    <div className="relative flex h-full min-h-0 flex-col bg-black/75 text-left">
       {/* Header */}
       <div className="flex items-start gap-4 p-5 pb-4 sm:p-6 sm:pb-4">
-        <Avatar
-          avatar={buddy.avatar}
-          {...avatarColorProps(buddy.avatar, buddy.background)}
-          size={56}
-          shape="squircle"
-          motion="always"
-        />
+        <motion.button
+          type="button"
+          onClick={() => setAvatarOpen(true)}
+          whileHover={{ scale: 1.05, rotate: -2 }}
+          whileTap={{ scale: 0.95 }}
+          aria-label="Change avatar"
+          title="Change avatar"
+          className="group relative shrink-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+        >
+          <Avatar
+            avatar={buddy.avatar}
+            {...avatarColorProps(buddy.avatar, buddy.background)}
+            size={56}
+            shape="squircle"
+            motion="always"
+          />
+          <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-white text-background shadow-md transition-transform group-hover:scale-110">
+            <Pencil className="size-2.5" strokeWidth={2.6} />
+          </span>
+        </motion.button>
         <div className="min-w-0 flex-1 pt-1">
-          <NameEditor name={buddy.name} onRename={onRename} />
+          <NameEditor name={buddy.name} onRename={(name) => onUpdate({ name })} />
           <DialogDescription className="mt-0.5 truncate text-sm text-muted-foreground">
             {personality?.label ?? "Study buddy"}
             {personality && personality.id !== "custom" ? ` · ${personality.blurb}` : ""}
@@ -220,7 +248,93 @@ function BuddyPanel({
           )}
         </AnimatePresence>
       </div>
+      <AnimatePresence>
+        {avatarOpen && <AvatarEditor buddy={buddy} onSave={onUpdate} onClose={() => setAvatarOpen(false)} />}
+      </AnimatePresence>
     </div>
+  );
+}
+
+/* ---------- Avatar editor ---------- */
+
+/** Pick a new avatar and color, with a live preview. Nothing changes until Save. */
+function AvatarEditor({
+  buddy,
+  onSave,
+  onClose,
+}: {
+  buddy: Buddy;
+  onSave: (patch: Partial<Buddy>) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(buddy);
+  const changed = draft.avatar !== buddy.avatar || draft.background !== buddy.background;
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="absolute inset-0 z-20 flex flex-col bg-black/85 backdrop-blur-xl"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 14, filter: "blur(8px)" }}
+        animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+        exit={{ opacity: 0, y: 8, filter: "blur(6px)" }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <div className="flex items-center justify-between p-5 sm:p-6">
+          <div>
+            <p className="text-lg font-semibold">Change avatar</p>
+            <p className="text-sm text-muted-foreground">Pick a look and a color for {buddy.name}.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close avatar editor"
+            className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="grid min-h-0 flex-1 gap-6 overflow-y-auto px-5 pb-4 [scrollbar-width:thin] sm:grid-cols-[220px_1fr] sm:px-6">
+          <div className="flex flex-col items-center gap-3 sm:pt-2">
+            <motion.div key={draft.avatar + draft.background} initial={{ scale: 0.85, rotate: -4 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 380, damping: 18 }}>
+              <Avatar
+                avatar={draft.avatar}
+                {...avatarColorProps(draft.avatar, draft.background)}
+                size={150}
+                shape="squircle"
+                motion="always"
+              />
+            </motion.div>
+            <p className="text-lg font-semibold">{buddy.name}</p>
+          </div>
+          <AvatarStep buddy={draft} update={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
+        </div>
+        <div className="flex justify-end gap-2 border-t border-white/5 p-4 sm:px-6">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full px-4 py-2 text-sm text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!changed}
+            onClick={() => {
+              onSave({ avatar: draft.avatar, background: draft.background });
+              onClose();
+            }}
+            className="rounded-full bg-white px-5 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-40"
+          >
+            Save
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -463,7 +577,7 @@ function KnowledgeHome({
         </HomeCard>
       </div>
 
-      <FileDrop onFiles={(files) => setK((x) => ({ ...x, files: [...filesFrom(files, null), ...x.files] }))}>
+      <FileDrop onFiles={(files) => addStudyFiles(files, null, setK)}>
         {(pick) => (
           <Card className="flex flex-col items-center gap-2 border border-dashed border-white/15 bg-transparent p-6 text-center">
             <Upload className="size-5 text-muted-foreground" />
@@ -817,8 +931,7 @@ function Materials({ k, setK, open }: { k: Knowledge; setK: SetK; open: (id: str
   const results = query.trim()
     ? k.files.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
     : null;
-  const addFiles = (files: FileList | File[]) =>
-    setK((x) => ({ ...x, files: [...filesFrom(files, null), ...x.files] }));
+  const addFiles = (files: FileList | File[]) => addStudyFiles(files, null, setK);
 
   return (
     <FileDrop onFiles={addFiles}>
@@ -995,7 +1108,7 @@ function Folder({ id, k, setK, onDeleted }: { id: string; k: Knowledge; setK: Se
   };
 
   return (
-    <FileDrop onFiles={(list) => setK((x) => ({ ...x, files: [...filesFrom(list, id), ...x.files] }))}>
+    <FileDrop onFiles={(list) => addStudyFiles(list, id, setK)}>
       {(pick) => (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
@@ -1097,9 +1210,10 @@ function FileList({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm">{f.name}</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="truncate text-xs text-muted-foreground">
                   {formatSize(f.size)} ·{" "}
-                  {new Date(f.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                  {new Date(f.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·{" "}
+                  <FileStatus file={f} />
                 </p>
               </div>
               <select
@@ -1136,6 +1250,19 @@ function FileList({
       </AnimatePresence>
     </ul>
   );
+}
+
+/** Whether the buddy can use this file's contents. */
+function FileStatus({ file }: { file: StudyFile }) {
+  if (file.status === "reading")
+    return (
+      <span className="inline-flex items-center gap-1">
+        <Loader2 className="size-3 animate-spin" /> Reading…
+      </span>
+    );
+  if (file.status === "unreadable") return <span title={file.problem}>Couldn&apos;t read: name only</span>;
+  if (file.text !== undefined) return <span className="text-foreground/70">Your buddy has read it</span>;
+  return <span title="Added before Studia read files. Remove it and add it again so your buddy can read it.">Name only</span>;
 }
 
 /* ---------- small pieces ---------- */

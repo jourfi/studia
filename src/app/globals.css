@@ -222,3 +222,17 @@ svg[tabindex]:focus-visible {
   backdrop-filter: blur(20px) saturate(140%);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
 }
+
+/* Text that shimmers while the buddy works (web search status). */
+.studia-shimmer {
+  background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: studia-shimmer 1.8s linear infinite;
+}
+@keyframes studia-shimmer {
+  to {
+    background-position: -150% 0;
+  }
+}

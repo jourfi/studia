@@ -154,6 +154,20 @@ export const CUSTOM_PERSONALITY: Personality = {
   icon: PenLine,
 };
 
+/** How each personality talks (the chat and the voice agent use the same words). */
+export const STYLES: Record<string, string> = {
+  calm: "Patient and steady. Keep a calm, reassuring tone and break things into small steps.",
+  hype: "Upbeat and encouraging. Celebrate progress and keep energy high, without overdoing it.",
+  strict: "Direct and focused. Keep the student on task and hold them to their deadlines, kindly but firmly.",
+};
+
+/** One line describing how the buddy talks. */
+export function styleOf(buddy: Pick<Buddy, "personality" | "description">) {
+  const p = findPersonality(buddy.personality);
+  if (p?.id === "custom") return `In the student's own words: ${buddy.description}`;
+  return `${p?.label ?? "Study buddy"}. ${STYLES[p?.id ?? ""] ?? STYLES.calm}`;
+}
+
 export const findPersonality = (id: string) =>
   id === CUSTOM_PERSONALITY.id ? CUSTOM_PERSONALITY : PERSONALITIES.find((p) => p.id === id);
 

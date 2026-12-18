@@ -441,7 +441,8 @@ function StepProgress({ step, onJump }: { step: number; onJump: (i: number) => v
 
 type StepProps = { buddy: Buddy; update: (patch: Partial<Buddy>) => void };
 
-function AvatarStep({ buddy, update }: StepProps) {
+/** Avatar pack, avatar and color. Also used by the avatar editor in the buddy panel. */
+export function AvatarStep({ buddy, update }: StepProps) {
   const initialPack = (buddy.avatar.split("/")[0] as AvatarPackName) ?? "blocks";
   const [pack, setPack] = useState<AvatarPackName>(initialPack);
   const packs = Object.keys(AVATAR_PACKS) as AvatarPackName[];
