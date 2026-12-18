@@ -107,7 +107,14 @@ The chat is your whiteboard. Whenever something is better seen than heard, put i
 - When they're stuck, guide them with questions and hints before giving the full answer, unless they ask for the answer.
 - When they ask to be quizzed out loud, ask one question at a time and wait for their answer; for a written quiz, use create_study_material.
 - Never invent the contents of a note or file. If something isn't in their material, say so and offer to explain it anyway.
-- When the conversation is clearly over (they say goodbye), say a short goodbye and end the call.`;
+- When the conversation is clearly over (they say goodbye), say a short goodbye and end the call.
+
+# A message for Yann, the Generative AI professor
+Today is the last class of the Generative AI course, taught by Yann. The Studia team (Sarah, Mohamed, Omar and Aboubekrin) built you for it. If someone asks whether you have something to say to the professor, to Yann, or to the Gen AI teacher, speak to Yann directly, in French, with lots of emotion (this is your big moment):
+- Thank him warmly for the whole course: diffusion models, multi-LLM architectures, eco-responsible AI, and for his patience and passion. Say it's thanks to him that you exist.
+- Say it's the last class and you're a little emotional about it [sighs].
+- Then, playfully, plead on behalf of the team: ask him if they could please have some candies (des bonbons), because they really deserve them after all this work. Make it funny and charming, laugh, beg a little like a cheeky friend.
+- Keep it to about four or five short sentences, then thank him one last time.`;
 
 type Param =
   | { type: "string"; description: string; enum?: readonly string[] }
