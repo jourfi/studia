@@ -64,7 +64,16 @@ const fold = (s: string) =>
 
 /* ---------- the student's material ---------- */
 
-type Material = { id: string; kind: "note" | "file"; title: string; subject: string | null; text: string | null };
+type Material = {
+  id: string;
+  kind: "note" | "file";
+  title: string;
+  subject: string | null;
+  text: string | null;
+  /** Files only: still being read, or why it couldn't be. */
+  reading?: boolean;
+  problem?: string;
+};
 
 function materials(k: Knowledge): Material[] {
   const subject = (id: string | null) => k.subjects.find((s) => s.id === id)?.name ?? null;
@@ -76,6 +85,8 @@ function materials(k: Knowledge): Material[] {
       title: f.name,
       subject: subject(f.subjectId),
       text: f.text ?? null,
+      reading: f.status === "reading",
+      problem: f.problem,
     })),
   ];
 }
@@ -107,7 +118,11 @@ function search(query: string) {
         kind: m.kind,
         title: m.title,
         subject: m.subject,
-        passage: text ? (start > 0 ? "…" : "") + text.slice(start, start + 900) + (start + 900 < text.length ? "…" : "") : "(no text: not read yet)",
+        passage: text
+          ? (start > 0 ? "…" : "") + text.slice(start, start + 900) + (start + 900 < text.length ? "…" : "")
+          : m.reading
+            ? "(Studia is still reading this file: its contents arrive in a few seconds.)"
+            : `(couldn't be read${m.problem ? `: ${m.problem}` : ""})`,
       };
     })
     .filter((r) => r.score > 0)
@@ -201,7 +216,10 @@ export function voiceTools(host: () => VoiceHost, notify: Notify): Record<ToolNa
     read_material: ({ id }) => {
       const m = findMaterial(str(id));
       if (!m) return "No note or file has that id. Call get_study_overview for the list.";
-      if (m.text === null) return `"${m.title}" hasn't been read yet, or couldn't be read, so its contents are unknown.`;
+      if (m.text === null)
+        return m.reading
+          ? `Studia is still reading "${m.title}" (photos and PDFs take a few seconds to a minute). It is NOT an error: tell the student you're still reading it, and that you'll come back to them as soon as it's done. Studia will tell you when it is.`
+          : `"${m.title}" couldn't be read${m.problem ? `: ${m.problem}` : ""}.`;
       return json({
         title: m.title,
         subject: m.subject,

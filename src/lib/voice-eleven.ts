@@ -55,6 +55,7 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
   let current: object | null = null; // the call in progress
   // Notes Studia sends as the student (dropped files): never shown as something they said.
   const hidden = new Set<string>();
+  let reader: VoiceEvents | null = null; // the current call's events, for "Reading …"
 
   const stop = () => {
     alive = false;
@@ -71,6 +72,7 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
       alive = true;
       const session = {}; // identifies this call: a late callback from an older one is ignored
       current = session;
+      reader = events;
       const live = () => alive && current === session;
       events.status("connecting");
 
@@ -242,25 +244,39 @@ export function elevenLabsVoiceAgent(host: () => VoiceHost): VoiceAgent {
     filesDropped(names, read) {
       const c = conv;
       if (!c || !names.length) return;
-      // The buddy says right away that the files arrived...
-      const note =
-        `(Note de Studia, pas une phrase de l'élève : l'élève vient de te déposer ${names.length > 1 ? `${names.length} fichiers` : "un fichier"} : ${names.join(", ")}. ` +
-        "Dis-lui tout de suite, en une phrase naturelle et expressive, que tu viens de les recevoir et que tu y jettes un œil, " +
-        "puis propose d'en faire un résumé ou de répondre à ses questions. Ne lis pas cette note.)";
-      hidden.add(note);
-      c.sendUserMessage(note);
-      // ...and gets their contents once Studia has read them.
+      const many = names.length > 1;
+      const say = (text: string) => {
+        hidden.add(text);
+        c.sendUserMessage(text);
+      };
+      // Reading a photo or a PDF takes a few seconds to a minute: the panel shows it.
+      const label = many ? `Reading ${names.length} files` : `Reading ${names[0]}`;
+      reader?.activity?.(label);
+      // The buddy says right away that the files arrived and that it's reading them...
+      say(
+        `(Note de Studia, pas une phrase de l'élève : l'élève vient de te déposer ${many ? `${names.length} fichiers` : "un fichier"} : ${names.join(", ")}. ` +
+          `Studia est en train de ${many ? "les" : "le"} lire, ça prend de quelques secondes à une minute. ` +
+          `Dis-lui tout de suite, en une phrase naturelle et expressive, que tu viens de ${many ? "les" : "le"} recevoir et que tu ${many ? "les" : "le"} lis. ` +
+          "Tant que Studia ne t'a pas envoyé le contenu, ne dis jamais que le fichier est illisible ou qu'il y a un problème : dis que tu es encore en train de le lire. Ne lis pas cette note.)",
+      );
+      // ...then gets their contents, says it's done, and answers what the student asked meanwhile.
       void read.then((files) => {
         if (conv !== c) return;
+        reader?.activity?.(null);
         let room = 14000;
         const parts = files.map((f) => {
-          if (f.text === undefined) return `[${f.name}] (illisible : ${f.problem ?? "inconnu"})`;
+          if (f.text === undefined) return `[${f.name}] (illisible : ${f.problem ?? "raison inconnue"})`;
           const text = f.text.slice(0, Math.max(0, Math.min(6000, room)));
           room -= text.length;
-          return `[${f.name}]\n${text}${text.length < f.text.length ? "\n(...suite dans read_material / search_material)" : ""}`;
+          return `[${f.name}]\n${text}${text.length < f.text.length ? "\n(...la suite : read_material / search_material)" : ""}`;
         });
         c.sendContextualUpdate(
           `Contenu des fichiers que l'élève vient de te donner (aussi enregistrés dans ses fichiers de cours) :\n\n${parts.join("\n\n")}`,
+        );
+        const failed = files.filter((f) => f.text === undefined).map((f) => f.name);
+        say(
+          `(Note de Studia : la lecture est terminée${failed.length ? `, mais ${failed.join(", ")} n'a pas pu être lu` : ""}. Tu as maintenant le contenu. ` +
+            "Si l'élève t'avait posé une question sur ces fichiers, réponds-y maintenant. Sinon, dis-lui en une phrase de quoi ça parle et propose un résumé, un quiz ou des fiches. Ne lis pas cette note.)",
         );
       });
     },
